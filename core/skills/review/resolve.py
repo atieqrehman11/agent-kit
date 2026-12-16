@@ -111,6 +111,24 @@ SURFACES = [
     ),
     ("agent", [r"^src/managed/", r"^python/(deploy_agent|managed)\.py$"]),
     (
+        "ios",
+        [
+            r"\.swift$",
+            r"\.xcconfig$",
+            r"\.entitlements$",
+            r"(^|/)(project\.yml|Info\.plist|\.swiftlint\.yml|\.swift-format)$",
+        ],
+    ),
+    (
+        "android",
+        [
+            r"\.kts?$",
+            r"(^|/)(AndroidManifest\.xml|libs\.versions\.toml|gradle\.properties|proguard-rules\.pro)$",
+            r"(^|/)detekt[^/]*\.yml$",
+            r"(^|/)src/[^/]+/res/",
+        ],
+    ),
+    (
         "frontend",
         [
             r"\.(tsx|jsx|css|scss)$",
@@ -136,11 +154,31 @@ SURFACE_GUIDELINE = {
     "pipeline": "pipeline",
     "job": "job",
     "service": "service-structure",
+    "ios": "ios",
+    "android": "android",
 }
+
+# A mobile surface over FAN_OUT_LINES splits into one surface per feature folder.
+MOBILE_SURFACES = ("ios", "android")
+FEATURE_AREA = re.compile(r"(?:^|/)(?:Features|feature)/([^/]+)/")
+
+# A repo's own standards: docs/standards/*.md, matched by their applies_to like any guideline,
+# read at the target branch so a change cannot loosen the rules it is reviewed against.
+REPO_STANDARDS_DIR = "docs/standards"
+REPO_REVIEW_GUIDE = "docs/standards/review.md"
 
 TEST_PATH = re.compile(
     r"(^|/)tests?/|(^|/)test_[^/]+\.py$|_test\.py$|(^|/)conftest\.py$|\.(test|spec)\.[jt]sx?$"
+    r"|(^|/)[^/]*Tests/|Tests?\.swift$|(^|/)src/(test|androidTest)/|Tests?\.kt$"
 )
+# Where a Swift or Kotlin test lives, for tests_reaching.txt.
+MOBILE_TEST_PATHSPECS = [
+    ":(glob)**/*Tests/**",
+    ":(glob)**/*Tests.swift",
+    ":(glob)**/*Test.swift",
+    ":(glob)**/src/test/**",
+    ":(glob)**/src/androidTest/**",
+]
 FAN_OUT_LINES = 400  # below this, one reviewer holds every contract
 COLLAPSE_BELOW = 3  # a surface with fewer files folds into the largest one
 
@@ -225,6 +263,23 @@ def frontmatter_globs(gdir):
         )
         out[f[:-3]] = globs
     return out
+
+
+def repo_standards(repo, ref):
+    """path -> applies_to globs for each docs/standards/*.md at `ref` that declares them, and
+    whether the review guide exists there. Same frontmatter shape as a guideline."""
+    out = {}
+    names = git(repo, "ls-tree", "--name-only", ref, f"{REPO_STANDARDS_DIR}/", check=False)
+    for path in names.splitlines():
+        if not path.endswith(".md") or path == REPO_REVIEW_GUIDE:
+            continue
+        text = git(repo, "show", f"{ref}:{path}", check=False)
+        m = re.match(r"^---\n(.*?)\n---", text, re.DOTALL)
+        am = m and re.search(r"^applies_to:\s*\n((?:\s+-\s+.*\n?)+)", m.group(1), re.MULTILINE)
+        if am:
+            out[path] = re.findall(r"-\s+[\"']?([^\"'\n]+?)[\"']?\s*$", am.group(1), re.MULTILINE)
+    guide = REPO_REVIEW_GUIDE in names.splitlines()
+    return out, guide
 
 
 def glob_match(path, g):
@@ -432,7 +487,12 @@ def surface_of(path, rtype, repo, head):
     return "docs-config"
 
 
-CODE_SURFACES = ("service", "job", "pipeline", "agent", "genie", "frontend")
+CODE_SURFACES = ("service", "job", "pipeline", "agent", "genie", "frontend", "ios", "android")
+
+
+def base_surface(name):
+    """`ios.chat` -> `ios`: a split mobile surface keeps its platform's guideline."""
+    return name.split(".")[0]
 
 
 def group_files(files, rtype, repo, head, changed_lines):
@@ -443,8 +503,13 @@ def group_files(files, rtype, repo, head, changed_lines):
         if TEST_PATH.search(f):
             continue
         groups.setdefault(surface_of(f, rtype, repo, head), []).append(f)
+    if changed_lines > FAN_OUT_LINES:
+        for name in [k for k in groups if k in MOBILE_SURFACES]:
+            for f in groups.pop(name):
+                m = FEATURE_AREA.search(f)
+                groups.setdefault(f"{name}.{m.group(1).lower() if m else 'platform'}", []).append(f)
     collapsed = []
-    code = [k for k in groups if k in CODE_SURFACES]
+    code = [k for k in groups if base_surface(k) in CODE_SURFACES]
     if "python" in groups and code:
         target = max(code, key=lambda k: len(groups[k]))
         groups[target] += groups.pop("python")
@@ -501,13 +566,26 @@ def tests_section(repo, merge_base, head, files, out):
     modules = [
         f
         for f in files
-        if f.endswith(".py")
+        if f.endswith((".py", ".swift", ".kt"))
         and not TEST_PATH.search(f)
         and not f.endswith("__init__.py")
     ]
     reaching, lines = {}, []
     for m in modules:
         stem = os.path.splitext(os.path.basename(m))[0]
+        if not m.endswith(".py"):
+            # A Swift or Kotlin test names the type; `Type+Part.swift` is an extension of Type.
+            hits = git(
+                repo, "grep", "-l", "-w", "-e", stem.split("+")[0], head, "--",
+                *MOBILE_TEST_PATHSPECS, check=False,
+            )
+            tests = sorted({h.split(":", 1)[1] for h in hits.splitlines() if ":" in h})
+            reaching[m] = tests
+            lines.append(
+                f"{m}\n    "
+                + ("\n    ".join(tests) if tests else "— no existing test names this type")
+            )
+            continue
         hits = git(
             repo,
             "grep",
@@ -541,7 +619,7 @@ def tests_section(repo, merge_base, head, files, out):
     write(
         out,
         "tests_reaching.txt",
-        "\n".join(lines) or "no changed Python modules outside tests",
+        "\n".join(lines) or "no changed Python, Swift or Kotlin modules outside tests",
     )
     return test_files, reaching
 
@@ -746,6 +824,8 @@ def main():
     changed = n_add + n_del
     rtype = repo_type(repo, head)
     globs = frontmatter_globs(gdir)
+    repo_globs, review_guide = repo_standards(repo, base_tip)
+    globs = {**globs, **repo_globs}
 
     groups, collapsed, fan_out = group_files(files, rtype, repo, head, changed)
     surfaces = {}
@@ -753,7 +833,9 @@ def main():
         by_glob, by_det, _ = guidelines_for(
             fs, globs, {f: added.get(f, []) for f in fs}, rtype
         )
-        g = SURFACE_GUIDELINE.get(name)
+        g = SURFACE_GUIDELINE.get(base_surface(name))
+        if review_guide and any(p in by_glob for p in repo_globs):
+            by_det[REPO_REVIEW_GUIDE] = "the repo's review guide"
         if name == "docs-config":
             g = rtype or ("api" if "service" in groups else None)
         if g and g in globs and g not in by_glob:
@@ -853,6 +935,12 @@ def main():
     ]
     for name, s in surfaces.items():
         lines.append(f"  {name} ({len(s['files'])} files): {fmt_g(s)}  → {s['patch']}")
+    used = sorted({p for s in surfaces.values() for p in [*s["guidelines"], *s["detected"]] if p.startswith(REPO_STANDARDS_DIR + "/")})
+    if used:
+        lines.append(
+            f"Repo rules {', '.join(used)} — read at {meta['target_branch']} with git show; "
+            "they win where an agent-kit guideline disagrees"
+        )
     if tests_in_diff:
         lines.append(
             f"  tests ({len(tests_in_diff)} files): given to every reviewer as tests.patch, not a surface"

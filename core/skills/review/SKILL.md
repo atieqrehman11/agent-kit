@@ -64,7 +64,10 @@ every listed contract. **Yes** — over 400 changed lines across more than one s
 reviewer per listed surface, in parallel. Give each reviewer paths, not pasted text:
 
 - its `per_surface/<name>.patch` (or `diff.patch`), the head sha, the merge base, the repo path
-- the explicit guideline list from `summary.md` for its surface — it infers nothing
+- the explicit guideline list from `summary.md` for its surface — it infers nothing. An entry
+  that is a path (`docs/standards/…`) is the repo's own rulebook: read it with
+  `git show <target>:<path>`; it wins where an agent-kit guideline disagrees, and its "not
+  findings" list is applied before anything is reported
 - `tests.patch`, `tests_reaching.txt`, `comments.txt`, `complexity.txt`, `llm_hits.txt`
 - the MR title and description; `previous_round.md` when it exists
 - the instruction that the repo is read-only and that it must not open sibling repositories

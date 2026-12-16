@@ -15,6 +15,8 @@ additions the globs cannot express:
 | a model or retrieval call in an **added** `.py` or `.sql` line (`LLM_TOKENS` in `resolve.py`: `ai_query`, `anthropic`, `openai`, `vector_search`, `embeddings`, …) | `python-llm` | a retrieval stage that calls no model still decides what reaches one; a false positive costs a few hundred tokens, a miss is an unreviewed prompt-injection surface |
 | `python/*.py` in a repo holding `src/managed/` → agent; holding `src/space.yml` → genie | that guideline, and that surface | `python/validate.py` is CI's gating check in both repo types, and its name does not say which |
 | a service group exists | `service-structure` | it is the contract for the service structure gate |
+| a `docs/standards/*.md` at the target branch whose `applies_to` matches a changed file | that file, by path | a repo's own rulebook is more specific than the generic guideline, and **wins where they disagree**; read at the target so a change cannot loosen the rules it is reviewed against |
+| any repo rulebook matched, and `docs/standards/review.md` exists | `docs/standards/review.md` | the repo's settled decisions ("not findings") and its commonly missed checks |
 
 Docs-and-config-only files are reviewed against the repo-type guideline (`agent`, `genie`, or
 `api` for a service) — deploy-time breakage lives in `databricks.yml` and CI config.
@@ -27,6 +29,8 @@ First match wins:
 |---|---|
 | genie | `src/space.yml`, `src/{data_sources,sql_functions,example_queries}.yml`, `src/instructions.md`, `src/{views,functions}/**`, `resources/genie*.yml`, `generated/space.*.json`, `python/build_space.py` |
 | agent | `src/managed/**`, `python/{deploy_agent,managed}.py`, a `resources/*.job.yml` that runs the reconciler |
+| ios | `*.swift`, `*.xcconfig`, `*.entitlements`, `project.yml`, `Info.plist`, `.swiftlint.yml`, `.swift-format` |
+| android | `*.kt`, `*.kts`, `AndroidManifest.xml`, `libs.versions.toml`, `gradle.properties`, `proguard-rules.pro`, `detekt*.yml`, `src/*/res/**` |
 | frontend | `*.tsx`, `*.jsx`, `*.css`, front-end config |
 | pipeline | `pipeline/**`, `*.pipeline.yml` |
 | job | `*.job.yml`, `src/task_NN_*.py`, `src/ddl/**` |
@@ -37,6 +41,12 @@ First match wins:
 - **Tests are not a surface.** Every reviewer receives `tests.patch`; coverage is judged per
   surface against it.
 - A surface under three files folds into the largest one.
+- **A mobile surface over 400 changed lines splits by feature folder** (`Features/<name>/` or
+  `feature/<name>/`; everything else is `<platform>.platform`), so a large app change still fans
+  out. The parts keep the platform's guideline.
+- Test files include Swift and Kotlin ones (`*Tests/`, `*Tests.swift`, `src/test/`,
+  `src/androidTest/`, `*Test.kt`); for a changed `.swift` or `.kt` file, a test that names its type
+  counts as reaching it.
 - **Fan-out** only when the diff exceeds 400 changed lines *and* more than one surface remains.
   Otherwise one reviewer holds every contract.
 - **Prose is a surface.** `instructions.md`, a tool `description`, `example_queries.yml` are
