@@ -330,6 +330,9 @@ def render_fm(fm, kind):
     # Bash stays in because `git show` / `git grep` are how a reviewer reads post-change content.
     if kind == "subagent" and fm.get("access") == "read-only":
         out += "tools: Bash, Read, Grep, Glob\n"
+    # `effort` raises reasoning for one worker without changing the session's model or effort.
+    if kind == "subagent" and fm.get("effort") in ("low", "medium", "high"):
+        out += f"effort: {fm['effort']}\n"
     return out + "---\n\n"
 
 

@@ -6,6 +6,7 @@ description: >
   maintainability and stack-specific pitfalls. Runs in its own context so it is not anchored
   to the reasoning that produced the code.
 access: read-only
+effort: high
 ---
 
 # Reviewer

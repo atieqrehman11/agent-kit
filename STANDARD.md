@@ -189,6 +189,7 @@ requires:
   bin: [drawio]               # adapter warns, never blocks, when missing
   python: [openpyxl]
 access: read-only             # subagents only — the adapter maps it to its read-only tool set
+effort: high                  # subagents only — low | medium | high; the adapter maps it to its reasoning-effort setting
 applies_to:                   # guidelines only — file patterns that should trigger loading
   - "**/*.py"
 ```
